@@ -780,7 +780,20 @@ function setSqlStatus(msg, type) {
   el.textContent=msg; el.style.color=c;
 }
 function determineQueryTitle(columns, rows, rawSql) {
-  if (!rows || !rows.length) return 'Query Results';
+  if (!rows || !rows.length) {
+    if (State.activeReportTitle) {
+      var emptyTitle = State.activeReportTitle;
+      State.activeReportTitle = null;
+      return emptyTitle;
+    }
+    return 'Query Results';
+  }
+
+  if (State.activeReportTitle && State.activeReportTitle.indexOf('All Staff Daily Breakdown') === 0) {
+    var asbTitle = State.activeReportTitle;
+    State.activeReportTitle = null;
+    return asbTitle;
+  }
 
   // Check if this query is an Employee-Wise daily attendance result
   var nonTotal = rows.filter(function(r) {
@@ -875,6 +888,52 @@ function toggleSchema() {
 }
 
 /* ── RESULTS GRID ───────────────────────────────────────────── */
+function applyDefaultPrintPrefsForTitle(title) {
+  var t = (title || '').toLowerCase();
+  var size = 'A4';
+  var orient = 'portrait';
+  var scale = '1.0';
+  var inclWatermark = true;
+
+  if (t.indexOf('salary') >= 0) {
+    size = 'A3';
+    orient = 'landscape';
+    scale = '1.0';
+    inclWatermark = true;
+  } else if (t.indexOf('all staff daily breakdown') >= 0) {
+    size = 'A4';
+    orient = 'portrait';
+    scale = '1.0';
+    inclWatermark = false;
+  } else if (t.indexOf('math and explanation') >= 0 || t.indexOf('explanation slip') >= 0) {
+    size = 'A4';
+    orient = 'landscape';
+    scale = '0.85';
+    inclWatermark = true;
+  } else if (t.indexOf('report from ') >= 0 || t.indexOf('employee wise') >= 0) {
+    size = 'A4';
+    orient = 'portrait';
+    scale = '1.0';
+    inclWatermark = true;
+  }
+
+  var sizeEl  = document.getElementById('pdf-page-size');
+  var orntEl  = document.getElementById('pdf-orientation');
+  var scaleEl = document.getElementById('pdf-scale');
+  var wmEl    = document.getElementById('pdf-include-watermark');
+  if (sizeEl)  sizeEl.value  = size;
+  if (orntEl)  orntEl.value  = orient;
+  if (scaleEl) scaleEl.value = scale;
+  if (wmEl)    wmEl.checked  = inclWatermark;
+
+  if (typeof _dev !== 'undefined') {
+    _dev.pageSize      = size;
+    _dev.orient        = orient;
+    _dev.scale         = parseFloat(scale) || 1.0;
+    _dev.inclWatermark = inclWatermark;
+  }
+}
+
 function showResults(columns, rows, title) {
   State.results={columns:columns,rows:rows.slice(),title:title||'Results'};
   window._lastResults = State.results;
@@ -888,6 +947,7 @@ function showResults(columns, rows, title) {
   var ec=document.getElementById('btn-export-csv'), ep=document.getElementById('btn-export-pdf');
   if (ec) ec.disabled=!rows.length; if (ep) ep.disabled=!rows.length;
   var pt=document.getElementById('pdf-title'); if (pt && title) pt.value=title;
+  applyDefaultPrintPrefsForTitle(title);
   if (typeof _dev !== 'undefined' && title) { _dev.title = title; }
 }
 function renderGrid() {
@@ -1148,6 +1208,14 @@ function runCustomReport(cr) {
     openDynamicEmployeeReportModal();
     return;
   }
+  if (cr.id === 'def_all_employees_daily') {
+    openAllStaffBreakdownModal();
+    return;
+  }
+  if (cr.id === 'def_employee_daily') {
+    openEmployeeWiseModal();
+    return;
+  }
   var ed = document.getElementById('sql-editor');
   if (ed) {
     ed.value = cr.sql;
@@ -1156,6 +1224,170 @@ function runCustomReport(cr) {
     State.activeReportTitle = cr.title;
     runSql();
   }
+}
+
+/* ── ALL STAFF DAILY BREAKDOWN & EMPLOYEE WISE MODALS ──────────────────────── */
+function _formatIsoDateLocal(d) {
+  var y = d.getFullYear();
+  var m = String(d.getMonth() + 1).padStart(2, '0');
+  var day = String(d.getDate()).padStart(2, '0');
+  return y + '-' + m + '-' + day;
+}
+
+function setRangeModalPreset(prefix, monthOffset) {
+  var now = new Date();
+  var target = new Date(now.getFullYear(), now.getMonth() + parseInt(monthOffset || 0, 10), 1);
+  var firstDay = new Date(target.getFullYear(), target.getMonth(), 1);
+  var lastDay  = new Date(target.getFullYear(), target.getMonth() + 1, 0);
+  var fromEl = document.getElementById(prefix + '-from');
+  var toEl   = document.getElementById(prefix + '-to');
+  if (fromEl) fromEl.value = _formatIsoDateLocal(firstDay);
+  if (toEl)   toEl.value   = _formatIsoDateLocal(lastDay);
+}
+
+function openAllStaffBreakdownModal() {
+  setRangeModalPreset('asb', 0);
+  openModal('modal-all-staff-breakdown');
+}
+
+function runAllStaffBreakdown() {
+  var fromVal = (document.getElementById('asb-from') || {}).value || '';
+  var toVal   = (document.getElementById('asb-to')   || {}).value || '';
+  if (!fromVal || !toVal) { toast('Please select both From and To dates.', 'error'); return; }
+  if (fromVal > toVal) {
+    var tmp = fromVal; fromVal = toVal; toVal = tmp;
+  }
+  var sql =
+    "-- =========================================================================\n" +
+    "-- ALL STAFF DAILY BREAKDOWN: " + fromVal + " to " + toVal + "\n" +
+    "-- =========================================================================\n" +
+    "WITH params AS (\n" +
+    "  SELECT \n" +
+    "    '" + fromVal + "' AS from_date,\n" +
+    "    '" + toVal + "' AS to_date\n" +
+    ")\n" +
+    "SELECT \n" +
+    "  COALESCE(s.emp_name_override, a.emp_name) AS \"Name\",\n" +
+    "  a.work_date AS \"Date\", a.status AS \"Status\",\n" +
+    "  COALESCE(a.req_in, '') AS \"Req In\", COALESCE(a.punch_in, '') AS \"In\",\n" +
+    "  COALESCE(a.req_out, '') AS \"Req Out\", COALESCE(a.punch_out, '') AS \"Out\",\n" +
+    "  CASE \n" +
+    "    WHEN a.req_in IS NOT NULL AND a.req_out IS NOT NULL THEN\n" +
+    "      MAX(0, (CAST(substr(a.req_out,1,2) AS INT)*60 + CAST(substr(a.req_out,4,2) AS INT)) - (CAST(substr(a.req_in,1,2) AS INT)*60 + CAST(substr(a.req_in,4,2) AS INT)))\n" +
+    "    ELSE 0\n" +
+    "  END AS \"Required Min\",\n" +
+    "  COALESCE(a.work_minutes, 0) AS \"Worked Min\",\n" +
+    "  CASE\n" +
+    "    WHEN a.status = 'ABSENT' AND a.work_date NOT IN (SELECT date FROM calendar_days WHERE day_type IN ('HOLIDAY','WEEKLY_OFF')) THEN\n" +
+    "      CASE \n" +
+    "        WHEN a.req_in IS NOT NULL AND a.req_out IS NOT NULL THEN\n" +
+    "          MAX(0, (CAST(substr(a.req_out,1,2) AS INT)*60 + CAST(substr(a.req_out,4,2) AS INT)) - (CAST(substr(a.req_in,1,2) AS INT)*60 + CAST(substr(a.req_in,4,2) AS INT)))\n" +
+    "        ELSE 0\n" +
+    "      END\n" +
+    "    WHEN a.status = 'PRESENT' AND COALESCE(s.uses_transport,0) = 0 THEN\n" +
+    "      CASE\n" +
+    "        WHEN a.punch_in IS NOT NULL AND a.punch_out IS NOT NULL THEN\n" +
+    "          MAX(0, (CAST(substr(a.punch_in,1,2) AS INT)*60 + CAST(substr(a.punch_in,4,2) AS INT)) - (CAST(substr(a.req_in,1,2) AS INT)*60 + CAST(substr(a.req_in,4,2) AS INT))) +\n" +
+    "          MAX(0, (CAST(substr(a.req_out,1,2) AS INT)*60 + CAST(substr(a.req_out,4,2) AS INT)) - (CAST(substr(a.punch_out,1,2) AS INT)*60 + CAST(substr(a.punch_out,4,2) AS INT)))\n" +
+    "        WHEN (a.punch_in IS NOT NULL AND a.punch_out IS NULL) OR (a.punch_in IS NULL AND a.punch_out IS NOT NULL) THEN\n" +
+    "          CASE \n" +
+    "            WHEN a.req_in IS NOT NULL AND a.req_out IS NOT NULL THEN\n" +
+    "              ((CAST(substr(a.req_out,1,2) AS INT)*60 + CAST(substr(a.req_out,4,2) AS INT)) - (CAST(substr(a.req_in,1,2) AS INT)*60 + CAST(substr(a.req_in,4,2) AS INT))) / 2\n" +
+    "            ELSE 0\n" +
+    "          END\n" +
+    "        ELSE 0\n" +
+    "      END\n" +
+    "    ELSE 0\n" +
+    "  END AS \"Deducted Mins\"\n" +
+    "FROM attendance_raw a\n" +
+    "JOIN params p ON a.work_date BETWEEN p.from_date AND p.to_date\n" +
+    "LEFT JOIN employee_salary s ON a.emp_code = s.emp_code\n" +
+    "WHERE COALESCE(s.is_disabled, 0) = 0\n" +
+    "ORDER BY \"Name\" ASC, a.work_date ASC";
+
+  closeModal();
+  var ed = document.getElementById('sql-editor');
+  if (ed) {
+    ed.value = sql;
+    updateLineNumbers('sql-editor', 'sql-lines');
+    switchTab('sql');
+  }
+  State.activeReportTitle = 'All Staff Daily Breakdown (' + fromVal + ' to ' + toVal + ')';
+  runSql();
+}
+
+function openEmployeeWiseModal() {
+  setRangeModalPreset('ewr', 0);
+  var filterInp = document.getElementById('ewr-filter');
+  var empSel    = document.getElementById('ewr-emp');
+  if (filterInp) filterInp.value = '';
+  if (empSel) empSel.innerHTML = '<option value="">Loading staff…</option>';
+  openModal('modal-employee-wise');
+
+  apiCall('search_employees_for_slip', '').then(function(emps) {
+    window._allEwrEmployees = emps || [];
+    renderEmployeeWiseOptions(window._allEwrEmployees);
+  }).catch(function() {
+    window._allEwrEmployees = [];
+    if (empSel) empSel.innerHTML = '<option value="">Failed to load staff</option>';
+  });
+}
+
+function renderEmployeeWiseOptions(emps) {
+  var empSel = document.getElementById('ewr-emp');
+  if (!empSel) return;
+  if (!emps || !emps.length) {
+    empSel.innerHTML = '<option value="">No staff found</option>';
+    return;
+  }
+  var html = '<option value="">-- Choose Employee (' + emps.length + ') --</option>';
+  emps.forEach(function(e) {
+    html += '<option value="' + escHtml(e.emp_code) + '">' +
+            escHtml(e.disp_name) + ' (Code ' + escHtml(e.emp_code) + ')' +
+            '</option>';
+  });
+  empSel.innerHTML = html;
+  if (emps.length === 1) empSel.value = emps[0].emp_code;
+}
+
+function filterEmployeeWiseList(filterText) {
+  var q = (filterText || '').trim().toLowerCase();
+  var all = window._allEwrEmployees || [];
+  if (!q) { renderEmployeeWiseOptions(all); return; }
+  var filtered = all.filter(function(e) {
+    return (e.disp_name && e.disp_name.toLowerCase().indexOf(q) >= 0) ||
+           (e.emp_code && e.emp_code.toLowerCase().indexOf(q) >= 0) ||
+           (e.emp_name && e.emp_name.toLowerCase().indexOf(q) >= 0);
+  });
+  renderEmployeeWiseOptions(filtered);
+}
+
+function runEmployeeWiseReportModal() {
+  var empSel  = document.getElementById('ewr-emp');
+  var fromVal = (document.getElementById('ewr-from') || {}).value || '';
+  var toVal   = (document.getElementById('ewr-to')   || {}).value || '';
+  var btn     = document.getElementById('btn-ewr-run');
+
+  var empCode = empSel ? (empSel.value || '').trim() : '';
+  if (!empCode) { toast('Please select an employee.', 'warning'); return; }
+  if (!fromVal || !toVal) { toast('Please select both From and To dates.', 'error'); return; }
+
+  if (btn) { btn.disabled = true; btn.textContent = 'Running…'; }
+  setSqlStatus('Generating employee report…', 'info');
+
+  apiCall('generate_employee_wise_report_range', empCode, fromVal, toVal).then(function(res) {
+    if (btn) { btn.disabled = false; btn.textContent = 'Run Report'; }
+    closeModal();
+    State.lastSqlDisplay = '-- ' + res.title + '\n-- Employee: ' + res.emp_name + ' (Code ' + res.emp_code + ')\n-- Period: ' + res.start_date + ' to ' + res.end_date;
+    setSqlEditor(State.lastSqlDisplay);
+    setSqlStatus('✓ ' + res.rows.length + ' rows', 'ok');
+    showResults(res.columns, res.rows, res.title);
+    toast('✓ ' + res.title + ' ready for review.', 'ok');
+  }).catch(function(err) {
+    if (btn) { btn.disabled = false; btn.textContent = 'Run Report'; }
+    setSqlStatus('✗ ' + (err.message || 'Error'), 'error');
+    toast(err.message || 'Failed to generate report', 'error');
+  });
 }
 
 function openDynamicEmployeeReportModal() {
@@ -1916,20 +2148,8 @@ function exportPdf() {
         : 'Include SQL query at the bottom';
     }
 
-    // Default salary reports to A3 landscape at 100% scale
-    var sizeEl = document.getElementById('pdf-page-size');
-    var orntEl = document.getElementById('pdf-orientation');
-    var scaleEl = document.getElementById('pdf-scale');
-    if (autoTitle.toLowerCase().indexOf('salary') >= 0) {
-      if (sizeEl) sizeEl.value = 'A3';
-      if (orntEl) orntEl.value = 'landscape';
-      if (scaleEl) scaleEl.value = '1.0';
-      if (typeof _dev !== 'undefined') {
-        _dev.pageSize = 'A3';
-        _dev.orient = 'landscape';
-        _dev.scale = 1.0;
-      }
-    }
+    // Apply report-specific defaults (Salary=A3 Landscape, All Staff Breakdown=A4 Portrait No Watermark, EmpWise=A4 Portrait)
+    applyDefaultPrintPrefsForTitle(autoTitle);
   }
 
   // Fill the save path with stored default or request one from backend
@@ -3949,13 +4169,10 @@ function copyPdfRequirement() {
     '  <!-- Outer Decorative Frame -->',
     '  <div class="document-frame" aria-hidden="true"></div>',
     '',
-    '  <!-- Dense Repeating Watermark (Repeats across all pages in print) -->',
+    '  <!-- Dense Repeating Text Watermark (Repeats across all pages in print) -->',
     '  <div class="watermark-area" id="watermarkArea" aria-hidden="true">',
     '    <div class="watermark-text" id="watermarkText">',
     '      <div class="watermark-row"><span class="watermark-item">' + (orgName || 'QUERII').toUpperCase() + ' • </span>...</div>',
-    '    </div>',
-    '    <div class="logo-watermark-zone">',
-    '      <img src="..." class="logo-watermark" alt="">',
     '    </div>',
     '  </div>',
     '',
@@ -4313,6 +4530,7 @@ document.addEventListener('DOMContentLoaded', function() {
   on('btn-settings','click',openSettings);
   on('btn-employees','click',openEmployees);
   on('btn-history','click',openHistory);
+  on('btn-punch-grid','click',openPunchGridEditor);
   on('btn-add-filter','click',addFilterRow);
   on('btn-run-filter','click',runFilter);
   on('btn-clear-filter','click',clearFilters);
@@ -4443,3 +4661,766 @@ document.addEventListener('DOMContentLoaded', function() {
   }).then(function(){ tryAutoLoadLastFile(); })
   .catch(function(e){ console.error('Init error:',e); loadCustomReports(); });
 });
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   BIOMETRIC DEVICE MODULE (EasyWay Direct TCP Integration)
+   ═══════════════════════════════════════════════════════════════════════════ */
+var _devmInitialized = false;
+
+function _devmSetBanner(type, msg) {
+  var b = document.getElementById('devm-banner');
+  var t = document.getElementById('devm-banner-text');
+  if (!b || !t) return;
+  if (!msg) { b.classList.add('hidden'); return; }
+  b.classList.remove('hidden');
+  var styles = {
+    info:    'background:rgba(37,99,235,0.1);border-color:rgba(37,99,235,0.35);color:#1d4ed8;',
+    ok:      'background:rgba(22,163,74,0.1);border-color:rgba(22,163,74,0.35);color:#15803d;',
+    warn:    'background:rgba(217,119,6,0.12);border-color:rgba(217,119,6,0.35);color:#b45309;',
+    error:   'background:rgba(220,38,38,0.1);border-color:rgba(220,38,38,0.35);color:#b91c1c;'
+  };
+  b.style.cssText = styles[type] || styles.info;
+  t.textContent = msg;
+}
+
+function _devmUpdateWifiPill(net) {
+  var pill = document.getElementById('devm-wifi-pill');
+  if (!pill || !net) return;
+  var ips = (net.local_ips || []).join(', ');
+  if (net.ssid) {
+    pill.textContent = 'Wi-Fi: ' + net.ssid + (ips ? ' (' + ips + ')' : '');
+  } else if (ips) {
+    pill.textContent = 'LAN: ' + ips;
+  } else {
+    pill.textContent = 'No active Wi-Fi/LAN';
+  }
+}
+
+function openDeviceModuleModal() {
+  openModal('modal-device-module');
+  _devmSetBanner('', '');
+  apiCall('device_get_initial_state').then(function(st) {
+    if (!st) return;
+    var cfg = st.config || {};
+    var hostEl = document.getElementById('devm-host');
+    var portEl = document.getElementById('devm-port');
+    var machEl = document.getElementById('devm-machine');
+    var passEl = document.getElementById('devm-password');
+    var sEl    = document.getElementById('devm-start');
+    var eEl    = document.getElementById('devm-end');
+
+    if (hostEl && (!_devmInitialized || !hostEl.value)) hostEl.value = cfg.host || '192.168.000.002';
+    if (portEl && !_devmInitialized) portEl.value = cfg.port || 5005;
+    if (machEl && !_devmInitialized) machEl.value = cfg.machine_no || 1;
+    if (passEl && !_devmInitialized) passEl.value = cfg.password || 0;
+    if (!_devmInitialized) {
+      if (sEl && st.default_start_date) sEl.value = st.default_start_date;
+      if (eEl && st.default_end_date)   eEl.value = st.default_end_date;
+      _devmInitialized = true;
+    }
+    _devmUpdateWifiPill(st.network);
+  }).catch(function(err) {
+    _devmSetBanner('error', err.message || 'Could not initialize device module');
+  });
+}
+
+function deviceSetPresetDates(mode) {
+  var now = new Date();
+  var sEl = document.getElementById('devm-start');
+  var eEl = document.getElementById('devm-end');
+  var sStr = '', eStr = '';
+  if (mode === 'today') {
+    sStr = _formatIsoDateLocal(now);
+    eStr = sStr;
+  } else if (mode === 'this_month') {
+    sStr = _formatIsoDateLocal(new Date(now.getFullYear(), now.getMonth(), 1));
+    eStr = _formatIsoDateLocal(now);
+  } else if (mode === 'last_month') {
+    var f = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    var l = new Date(now.getFullYear(), now.getMonth(), 0);
+    sStr = _formatIsoDateLocal(f);
+    eStr = _formatIsoDateLocal(l);
+  }
+  if (sEl) sEl.value = sStr;
+  if (eEl) eEl.value = eStr;
+  deviceFilterCached();
+}
+
+function _devmConnParams() {
+  return {
+    host:       ((document.getElementById('devm-host') || {}).value || '').trim(),
+    port:       parseInt((document.getElementById('devm-port') || {}).value || '5005', 10) || 5005,
+    machine_no: parseInt((document.getElementById('devm-machine') || {}).value || '1', 10) || 1,
+    password:   parseInt((document.getElementById('devm-password') || {}).value || '0', 10) || 0,
+  };
+}
+
+function _devmRenderRows(rows, summary) {
+  var tbody = document.getElementById('devm-tbody');
+  var sEmp = document.getElementById('devm-stat-emps');
+  var sRaw = document.getElementById('devm-stat-raw');
+  var sRow = document.getElementById('devm-stat-rows');
+  if (summary) {
+    if (sEmp) sEmp.textContent = summary.employee_count || 0;
+    if (sRaw) sRaw.textContent = summary.raw_punch_count || 0;
+    if (sRow) sRow.textContent = summary.filtered_row_count || (rows ? rows.length : 0);
+  }
+  if (!tbody) return;
+  if (!rows || !rows.length) {
+    tbody.innerHTML = '<tr><td colspan="6" class="py-8 text-center text-[var(--text-dim)]">No punch records found for the selected dates/filter.</td></tr>';
+    return;
+  }
+  var frag = document.createDocumentFragment();
+  rows.forEach(function(r) {
+    var tr = document.createElement('tr');
+    tr.innerHTML =
+      '<td class="px-2.5 py-1.5 font-mono text-[11px]">' + escHtml(r.emp_id) + '</td>' +
+      '<td class="px-2.5 py-1.5 font-medium">' + escHtml(r.name) + '</td>' +
+      '<td class="px-2.5 py-1.5 font-mono">' + escHtml(r.date) + '</td>' +
+      '<td class="px-2.5 py-1.5 font-mono text-[var(--ok)]">' + escHtml(r.in_time || '--') + '</td>' +
+      '<td class="px-2.5 py-1.5 font-mono text-[var(--accent)]">' + (r.out_time ? escHtml(r.out_time) : '<span class="text-[var(--warn)]">Single punch</span>') + '</td>' +
+      '<td class="px-2.5 py-1.5 text-center font-mono">' + escHtml(r.punch_count) + '</td>';
+    frag.appendChild(tr);
+  });
+  tbody.innerHTML = '';
+  tbody.appendChild(frag);
+}
+
+function deviceScanWifi() {
+  var p = _devmConnParams();
+  var btn = document.getElementById('btn-devm-scan');
+  var disc = document.getElementById('devm-discovered');
+  if (btn) { btn.disabled = true; btn.textContent = 'Scanning…'; }
+  _devmSetBanner('info', 'Scanning Wi-Fi / LAN on port ' + p.port + '…');
+  apiCall('device_scan_wifi', p.port).then(function(res) {
+    if (btn) { btn.disabled = false; btn.textContent = '🔍 Scan Wi-Fi'; }
+    _devmUpdateWifiPill(res);
+    if (!res.ok) { _devmSetBanner('error', res.error || 'Scan failed'); return; }
+    var devs = res.devices || [];
+    if (disc) {
+      disc.innerHTML = '';
+      devs.forEach(function(d) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'devm-chip';
+        b.textContent = d.ip + (d.hostname ? ' (' + d.hostname + ')' : '') + ' · ' + d.rtt_ms + 'ms';
+        b.onclick = function() {
+          var hEl = document.getElementById('devm-host');
+          if (hEl) hEl.value = d.ip;
+          _devmSetBanner('info', 'Selected ' + d.ip + '. Click Test Connection or Fetch Punches.');
+        };
+        disc.appendChild(b);
+      });
+    }
+    if (devs.length) {
+      if (devs.length === 1) {
+        var hEl = document.getElementById('devm-host');
+        if (hEl && !hEl.value) hEl.value = devs[0].ip;
+      }
+      _devmSetBanner('ok', 'Found ' + devs.length + ' live device(s) on port ' + p.port + '. Click an IP chip to select.');
+    } else {
+      _devmSetBanner('warn', 'No devices found listening on port ' + p.port + ' across ' + (res.subnets || []).join(', '));
+    }
+  }).catch(function(err) {
+    if (btn) { btn.disabled = false; btn.textContent = '🔍 Scan Wi-Fi'; }
+    _devmSetBanner('error', err.message || 'Scan error');
+  });
+}
+
+function deviceTestConnection() {
+  var p = _devmConnParams();
+  var btn = document.getElementById('btn-devm-test');
+  if (btn) { btn.disabled = true; btn.textContent = 'Testing .1–.5…'; }
+  _devmSetBanner('info', 'Probing ' + (p.host || 'local subnet') + ' and sibling IPs (.1 – .5) concurrently…');
+
+  apiCall('device_test_connection', p.host, p.port, p.machine_no, p.password).then(function(res) {
+    if (btn) { btn.disabled = false; btn.textContent = '🔗 Test Connection (.1–.5)'; }
+    if (res.network) _devmUpdateWifiPill(res.network);
+    if (res.ok) {
+      var hEl = document.getElementById('devm-host');
+      if (hEl && res.resolved_ip) hEl.value = res.resolved_ip;
+      var prod = [res.product, res.serial].filter(Boolean).join(' · ') || 'Terminal Live';
+      var note = res.switched_ip
+        ? 'Live device found at ' + res.resolved_ip + ' (auto-detected among ' + (res.probed_ips || []).join(', ') + ')! ' + prod
+        : 'Connected to ' + res.resolved_ip + '! ' + prod;
+      _devmSetBanner('ok', note);
+      toast('✓ Connected to ' + res.resolved_ip, 'ok');
+    } else {
+      _devmSetBanner('error', (res.error || 'Connection failed') + (res.probed_ips && res.probed_ips.length ? ' [Probed: ' + res.probed_ips.join(', ') + ']' : ''));
+    }
+  }).catch(function(err) {
+    if (btn) { btn.disabled = false; btn.textContent = '🔗 Test Connection (.1–.5)'; }
+    _devmSetBanner('error', err.message || 'Connection failed');
+  });
+}
+
+function deviceFetchPunches() {
+  var p = _devmConnParams();
+  var sDate = (document.getElementById('devm-start') || {}).value || '';
+  var eDate = (document.getElementById('devm-end') || {}).value || '';
+  var q     = (document.getElementById('devm-search') || {}).value || '';
+  var btn   = document.getElementById('btn-devm-fetch');
+
+  if (btn) { btn.disabled = true; btn.textContent = 'Fetching…'; }
+  _devmSetBanner('info', 'Pulling employee directory and attendance logs from machine…');
+
+  apiCall('device_fetch_punches', p.host, p.port, p.machine_no, p.password, sDate, eDate, q).then(function(res) {
+    if (btn) { btn.disabled = false; btn.textContent = '⬇ Fetch Punches'; }
+    if (res.network) _devmUpdateWifiPill(res.network);
+    if (!res.ok) {
+      _devmSetBanner('error', res.error || 'Fetch failed');
+      return;
+    }
+    var hEl = document.getElementById('devm-host');
+    if (hEl && res.resolved_ip) hEl.value = res.resolved_ip;
+    _devmRenderRows(res.rows, res.summary);
+    var sum = res.summary || {};
+    _devmSetBanner('ok', 'Fetched ' + (sum.raw_punch_count || 0) + ' raw punches from ' + res.resolved_ip + '. Showing ' + (sum.filtered_row_count || 0) + ' rows for selected dates.');
+  }).catch(function(err) {
+    if (btn) { btn.disabled = false; btn.textContent = '⬇ Fetch Punches'; }
+    _devmSetBanner('error', err.message || 'Fetch error');
+  });
+}
+
+function deviceFilterCached() {
+  var sDate = (document.getElementById('devm-start') || {}).value || '';
+  var eDate = (document.getElementById('devm-end') || {}).value || '';
+  var q     = (document.getElementById('devm-search') || {}).value || '';
+  apiCall('device_filter_cached', sDate, eDate, q).then(function(res) {
+    if (res && res.ok) _devmRenderRows(res.rows, res.summary);
+  }).catch(function() {});
+}
+
+function deviceImportSelectedDates() {
+  var sDate = (document.getElementById('devm-start') || {}).value || '';
+  var eDate = (document.getElementById('devm-end') || {}).value || '';
+  var markAbsent = !!((document.getElementById('devm-mark-absent') || {}).checked);
+  if (!sDate || !eDate) {
+    _devmSetBanner('warn', 'Please select both From Date and To Date to import.');
+    return;
+  }
+  var btn = document.getElementById('btn-devm-import');
+  if (btn) { btn.disabled = true; btn.textContent = 'Importing…'; }
+  _devmSetBanner('info', 'Importing punches from ' + sDate + ' to ' + eDate + ' into database…');
+
+  apiCall('device_import_punches', sDate, eDate, markAbsent, false).then(function(res) {
+    if (btn) { btn.disabled = false; btn.textContent = '📥 Import Selected Dates'; }
+    if (!res.ok) {
+      _devmSetBanner('error', res.error || 'Import failed');
+      return;
+    }
+    var msg = '✓ Imported ' + res.inserted + ' new, ' + res.updated + ' updated rows (' + res.start_date + ' to ' + res.end_date + ', ' + res.employees + ' staff).';
+    _devmSetBanner('ok', msg);
+    toast(msg, 'ok');
+    refreshDbStatus();
+    var st = document.getElementById('import-status');
+    if (st) {
+      st.textContent = 'Device sync: ' + res.start_date + ' → ' + res.end_date;
+      st.style.color = 'var(--ok)';
+    }
+  }).catch(function(err) {
+    if (btn) { btn.disabled = false; btn.textContent = '📥 Import Selected Dates'; }
+    _devmSetBanner('error', err.message || 'Import error');
+  });
+}
+
+function deviceImportTodayOnly() {
+  var p = _devmConnParams();
+  var markAbsent = !!((document.getElementById('devm-mark-absent') || {}).checked);
+  var todayStr = _formatIsoDateLocal(new Date());
+  var sEl = document.getElementById('devm-start');
+  var eEl = document.getElementById('devm-end');
+  if (sEl) sEl.value = todayStr;
+  if (eEl) eEl.value = todayStr;
+
+  var btn = document.getElementById('btn-devm-import-today');
+  if (btn) { btn.disabled = true; btn.textContent = 'Syncing Today…'; }
+  _devmSetBanner('info', 'Connecting to device and importing strictly today (' + todayStr + ') punches…');
+
+  apiCall('device_import_today', p.host, p.port, p.machine_no, p.password, markAbsent).then(function(res) {
+    if (btn) { btn.disabled = false; btn.textContent = '⚡ Import Today Only'; }
+    if (!res.ok) {
+      _devmSetBanner('error', res.error || 'Today import failed');
+      return;
+    }
+    var hEl = document.getElementById('devm-host');
+    if (hEl && res.resolved_ip) hEl.value = res.resolved_ip;
+    _devmRenderRows(res.rows || [], res.summary);
+    var msg = '✓ Today (' + todayStr + ') synced: ' + res.inserted + ' inserted, ' + res.updated + ' updated (' + res.employees + ' staff).';
+    _devmSetBanner('ok', msg);
+    toast(msg, 'ok');
+    refreshDbStatus();
+    var st = document.getElementById('import-status');
+    if (st) {
+      st.textContent = 'Today synced: ' + todayStr;
+      st.style.color = 'var(--ok)';
+    }
+  }).catch(function(err) {
+    if (btn) { btn.disabled = false; btn.textContent = '⚡ Import Today Only'; }
+    _devmSetBanner('error', err.message || 'Today import failed');
+  });
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   VISUAL MONTHLY PUNCH GRID EDITOR
+   ═══════════════════════════════════════════════════════════════════════════ */
+var _pg = {
+  year: 2026,
+  month: 1,
+  daysInMonth: 31,
+  employees: [],
+  calendar: {},
+  punches: {},
+  dirty: {},
+  focusedEmp: '',
+  focusedDay: null,
+  discardWarned: false,
+};
+
+function openPunchGridEditor() {
+  _pg.dirty = {};
+  _pg.focusedEmp = '';
+  _pg.focusedDay = null;
+  _pg.discardWarned = false;
+  var iso = document.getElementById('pg-isolate-emp');
+  if (iso) iso.checked = false;
+  var filterInp = document.getElementById('pg-emp-filter');
+  if (filterInp) filterInp.value = '';
+  _pgUpdateDirtyBadge();
+  openModal('modal-punch-grid');
+
+  var mInp = document.getElementById('pg-month');
+  apiCall('get_available_months').then(function(months) {
+    var targetYm = '';
+    if (months && months.length) {
+      targetYm = months[0].ym;
+    } else {
+      var now = new Date();
+      targetYm = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+    }
+    if (mInp) mInp.value = targetYm;
+    loadPunchGridData();
+  }).catch(function() {
+    var now = new Date();
+    if (mInp && !mInp.value) {
+      mInp.value = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+    }
+    loadPunchGridData();
+  });
+}
+
+function closePunchGridEditor() {
+  var cnt = Object.keys(_pg.dirty).length;
+  if (cnt > 0 && !_pg.discardWarned) {
+    _pg.discardWarned = true;
+    toast('⚠ ' + cnt + ' unsaved edits! Save first or click ✕ again to discard.', 'warning');
+    return;
+  }
+  _pg.dirty = {};
+  _pg.discardWarned = false;
+  closeModal();
+}
+
+function stepPunchGridMonth(delta) {
+  var mInp = document.getElementById('pg-month');
+  if (!mInp) return;
+  var parts = (mInp.value || '').split('-');
+  var y = parseInt(parts[0], 10) || new Date().getFullYear();
+  var m = (parseInt(parts[1], 10) || (new Date().getMonth() + 1)) + delta;
+  if (m < 1)  { m = 12; y -= 1; }
+  if (m > 12) { m = 1;  y += 1; }
+  mInp.value = y + '-' + String(m).padStart(2, '0');
+  loadPunchGridData();
+}
+
+function loadPunchGridData() {
+  var mInp = document.getElementById('pg-month');
+  var ym = (mInp && mInp.value) || '';
+  if (!ym || ym.indexOf('-') < 0) return;
+  var parts = ym.split('-');
+  var y = parseInt(parts[0], 10);
+  var m = parseInt(parts[1], 10);
+  var wrap = document.getElementById('pg-grid-wrap');
+  if (wrap) wrap.innerHTML = '<div class="p-8 text-center text-[12px] text-[var(--text-dim)]">Loading month matrix…</div>';
+
+  apiCall('get_punch_grid_data', y, m).then(function(data) {
+    _pg.year = data.year;
+    _pg.month = data.month;
+    _pg.daysInMonth = data.days_in_month;
+    _pg.employees = data.employees || [];
+    _pg.calendar = data.calendar || {};
+    _pg.punches = data.punches || {};
+    _pg.dirty = {};
+    _pg.discardWarned = false;
+    _pgUpdateDirtyBadge();
+    _pgPopulateFocusDropdowns();
+    renderPunchGrid();
+  }).catch(function(err) {
+    if (wrap) wrap.innerHTML = '<div class="p-8 text-center text-[var(--danger)]">' + escHtml(err.message || 'Failed to load punch grid') + '</div>';
+  });
+}
+
+function _pgPopulateFocusDropdowns(filterText) {
+  var empSel = document.getElementById('pg-focus-emp');
+  var daySel = document.getElementById('pg-focus-day');
+  var q = (filterText || '').trim().toLowerCase();
+
+  if (empSel) {
+    var prevEmp = empSel.value;
+    var list = _pg.employees.filter(function(e) {
+      if (!q) return true;
+      return (e.disp_name && e.disp_name.toLowerCase().indexOf(q) >= 0) ||
+             (e.emp_code && e.emp_code.toLowerCase().indexOf(q) >= 0);
+    });
+    var html = '<option value="">All Employees (' + list.length + ')</option>';
+    list.forEach(function(e) {
+      html += '<option value="' + escHtml(e.emp_code) + '">' + escHtml(e.disp_name) + ' (' + escHtml(e.emp_code) + ')</option>';
+    });
+    empSel.innerHTML = html;
+    if (prevEmp && list.some(function(e){ return e.emp_code === prevEmp; })) {
+      empSel.value = prevEmp;
+    } else if (q && list.length === 1) {
+      empSel.value = list[0].emp_code;
+    }
+  }
+
+  if (daySel) {
+    var prevDay = daySel.value;
+    var dNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    var dHtml = '<option value="">Any Date</option>';
+    for (var d = 1; d <= _pg.daysInMonth; d++) {
+      var dt = new Date(_pg.year, _pg.month - 1, d);
+      var lbl = String(d).padStart(2, '0') + ' ' + dNames[dt.getDay()];
+      dHtml += '<option value="' + d + '">' + lbl + '</option>';
+    }
+    daySel.innerHTML = dHtml;
+    if (prevDay && parseInt(prevDay, 10) <= _pg.daysInMonth) daySel.value = prevDay;
+  }
+}
+
+function filterPunchGridEmployees(q) {
+  _pgPopulateFocusDropdowns(q);
+  applyPunchGridFilterView();
+}
+
+function _pgNormalizeTimeString(raw) {
+  var s = String(raw || '').trim();
+  if (!s) return { ok: true, val: '' };
+  // Accept HHMM (e.g. 0915, 1530) or HMM (e.g. 915)
+  if (/^\d{3,4}$/.test(s)) {
+    if (s.length === 3) s = '0' + s;
+    s = s.slice(0, 2) + ':' + s.slice(2, 4);
+  }
+  var m = s.match(/^(\d{1,2}):(\d{1,2})$/);
+  if (!m) return { ok: false };
+  var hh = parseInt(m[1], 10);
+  var mm = parseInt(m[2], 10);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return { ok: false };
+  return { ok: true, val: String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0') };
+}
+
+function _pgCellStatusClass(empCode, dateStr, key, calDay, dayOfWeek) {
+  if (_pg.dirty[key]) return 'pg-cell-dirty';
+  var d = _pg.dirty[key] || _pg.punches[key] || {};
+  var pIn = d.punch_in || '';
+  var pOut = d.punch_out || '';
+  if (pIn && pOut) return 'pg-cell-present';
+  if (pIn || pOut) return 'pg-cell-half';
+  if (calDay && (calDay.day_type === 'WEEKLY_OFF' || calDay.day_type === 'HOLIDAY')) return 'pg-cell-off';
+  if (d.status === 'WEEKLY_OFF' || d.status === 'HOLIDAY') return 'pg-cell-off';
+  if (dayOfWeek === 0) return 'pg-cell-off';
+  return 'pg-cell-absent';
+}
+
+function _pgUpdateDirtyBadge() {
+  var cnt = Object.keys(_pg.dirty).length;
+  var badge = document.getElementById('pg-dirty-badge');
+  var btn   = document.getElementById('btn-pg-save');
+  if (badge) {
+    badge.textContent = cnt + ' unsaved edit' + (cnt !== 1 ? 's' : '');
+    badge.classList.toggle('hidden', cnt === 0);
+  }
+  if (btn) {
+    btn.disabled = cnt === 0;
+    btn.textContent = cnt > 0 ? ('💾 Save Changes (' + cnt + ')') : '💾 Save Changes';
+  }
+}
+
+function renderPunchGrid() {
+  var wrap = document.getElementById('pg-grid-wrap');
+  var sumEl = document.getElementById('pg-status-summary');
+  if (!wrap) return;
+  if (!_pg.employees.length) {
+    wrap.innerHTML = '<div class="p-8 text-center text-[var(--text-dim)]">No active employees found. Import attendance first or check Employees manager.</div>';
+    return;
+  }
+
+  var dNames = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
+  var tbl = document.createElement('table');
+  tbl.className = 'pg-table';
+  tbl.id = 'pg-matrix-table';
+
+  var thead = document.createElement('thead');
+  var hr = document.createElement('tr');
+  var thEmp = document.createElement('th');
+  thEmp.className = 'pg-th-emp';
+  thEmp.textContent = 'Employee (' + _pg.employees.length + ')';
+  hr.appendChild(thEmp);
+
+  for (var d = 1; d <= _pg.daysInMonth; d++) {
+    var ds = _pg.year + '-' + String(_pg.month).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+    var dt = new Date(_pg.year, _pg.month - 1, d);
+    var dow = dt.getDay();
+    var cal = _pg.calendar[ds];
+    var th = document.createElement('th');
+    th.className = 'pg-th-day';
+    th.dataset.day = String(d);
+    if (cal && cal.day_type === 'HOLIDAY') th.classList.add('pg-day-hol');
+    else if ((cal && cal.day_type === 'WEEKLY_OFF') || dow === 0) th.classList.add('pg-day-off');
+    if (_pg.focusedDay === d) th.classList.add('pg-focus-col');
+    th.innerHTML = '<div>' + String(d).padStart(2, '0') + '</div><div style="font-size:8.5px;opacity:.75">' + dNames[dow] + '</div>';
+    th.title = ds + (cal ? ' (' + cal.day_type + ')' : '') + ' — Click to focus column';
+    (function(dayNum) {
+      th.addEventListener('click', function() {
+        var daySel = document.getElementById('pg-focus-day');
+        if (daySel) daySel.value = String(dayNum);
+        _pg.focusedDay = dayNum;
+        focusPunchGridTarget();
+      });
+    })(d);
+    hr.appendChild(th);
+  }
+  thead.appendChild(hr);
+  tbl.appendChild(thead);
+
+  var tbody = document.createElement('tbody');
+  var q = ((document.getElementById('pg-emp-filter') || {}).value || '').trim().toLowerCase();
+  var isolate = !!((document.getElementById('pg-isolate-emp') || {}).checked);
+
+  _pg.employees.forEach(function(emp) {
+    var tr = document.createElement('tr');
+    tr.dataset.emp = emp.emp_code;
+    var matchSearch = !q ||
+      (emp.disp_name && emp.disp_name.toLowerCase().indexOf(q) >= 0) ||
+      (emp.emp_code && emp.emp_code.toLowerCase().indexOf(q) >= 0);
+    if (!matchSearch || (isolate && _pg.focusedEmp && _pg.focusedEmp !== emp.emp_code)) {
+      tr.style.display = 'none';
+    }
+    if (_pg.focusedEmp && _pg.focusedEmp === emp.emp_code) {
+      tr.classList.add('pg-focus-row');
+    }
+
+    var tdName = document.createElement('td');
+    tdName.className = 'pg-td-emp';
+    tdName.title = emp.disp_name + ' (Code: ' + emp.emp_code + ') — Click to focus row';
+    tdName.innerHTML = '<div class="pg-emp-name">' + escHtml(emp.disp_name) + '</div>' +
+                       '<div class="pg-emp-code">ID: ' + escHtml(emp.emp_code) +
+                       (emp.custom_arrival ? ' · ' + escHtml(emp.custom_arrival) + '-' + escHtml(emp.custom_departure || '') : '') + '</div>';
+    (function(code) {
+      tdName.addEventListener('click', function() {
+        var eSel = document.getElementById('pg-focus-emp');
+        if (eSel) eSel.value = code;
+        _pg.focusedEmp = code;
+        focusPunchGridTarget();
+      });
+    })(emp.emp_code);
+    tr.appendChild(tdName);
+
+    for (var d = 1; d <= _pg.daysInMonth; d++) {
+      var dateStr = _pg.year + '-' + String(_pg.month).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+      var key = emp.emp_code + '|' + dateStr;
+      var rec = _pg.dirty[key] || _pg.punches[key] || { punch_in: '', punch_out: '', status: '' };
+      var calDay = _pg.calendar[dateStr];
+      var dow = new Date(_pg.year, _pg.month - 1, d).getDay();
+
+      var td = document.createElement('td');
+      td.className = 'pg-cell ' + _pgCellStatusClass(emp.emp_code, dateStr, key, calDay, dow);
+      td.dataset.emp = emp.emp_code;
+      td.dataset.day = String(d);
+      td.dataset.date = dateStr;
+      if (_pg.focusedDay === d) td.classList.add('pg-focus-col');
+      if (_pg.focusedEmp === emp.emp_code && _pg.focusedDay === d) td.classList.add('pg-focus-cell');
+
+      var inpWrap = document.createElement('div');
+      inpWrap.className = 'pg-inp-wrap';
+
+      var inpIn = document.createElement('input');
+      inpIn.type = 'text';
+      inpIn.maxLength = 5;
+      inpIn.className = 'pg-inp pg-in';
+      inpIn.placeholder = '--:--';
+      inpIn.value = rec.punch_in || '';
+      inpIn.title = emp.disp_name + ' · ' + dateStr + ' (IN)';
+
+      var inpOut = document.createElement('input');
+      inpOut.type = 'text';
+      inpOut.maxLength = 5;
+      inpOut.className = 'pg-inp pg-out';
+      inpOut.placeholder = '--:--';
+      inpOut.value = rec.punch_out || '';
+      inpOut.title = emp.disp_name + ' · ' + dateStr + ' (OUT)';
+
+      (function(eObj, dtStr, kStr, cellEl, iIn, iOut, cDay, dw) {
+        function handleCommit() {
+          var nIn = _pgNormalizeTimeString(iIn.value);
+          var nOut = _pgNormalizeTimeString(iOut.value);
+          if (!nIn.ok) {
+            toast('Invalid IN time "' + iIn.value + '". Use 24h HH:MM (e.g. 09:15)', 'error');
+            iIn.focus();
+            return;
+          }
+          if (!nOut.ok) {
+            toast('Invalid OUT time "' + iOut.value + '". Use 24h HH:MM (e.g. 15:30)', 'error');
+            iOut.focus();
+            return;
+          }
+          iIn.value = nIn.val;
+          iOut.value = nOut.val;
+
+          var orig = _pg.punches[kStr] || { punch_in: '', punch_out: '' };
+          if (nIn.val === (orig.punch_in || '') && nOut.val === (orig.punch_out || '')) {
+            delete _pg.dirty[kStr];
+          } else {
+            _pg.dirty[kStr] = {
+              emp_code: eObj.emp_code,
+              emp_name: eObj.emp_name || eObj.disp_name,
+              work_date: dtStr,
+              punch_in: nIn.val,
+              punch_out: nOut.val,
+            };
+          }
+          _pg.discardWarned = false;
+          cellEl.className = 'pg-cell ' + _pgCellStatusClass(eObj.emp_code, dtStr, kStr, cDay, dw);
+          if (_pg.focusedDay === parseInt(cellEl.dataset.day, 10)) cellEl.classList.add('pg-focus-col');
+          if (_pg.focusedEmp === eObj.emp_code && _pg.focusedDay === parseInt(cellEl.dataset.day, 10)) cellEl.classList.add('pg-focus-cell');
+          _pgUpdateDirtyBadge();
+        }
+        iIn.addEventListener('blur', handleCommit);
+        iOut.addEventListener('blur', handleCommit);
+        iIn.addEventListener('keydown', function(ev) { if (ev.key === 'Enter') iOut.focus(); });
+        iOut.addEventListener('keydown', function(ev) { if (ev.key === 'Enter') { handleCommit(); iOut.blur(); } });
+      })(emp, dateStr, key, td, inpIn, inpOut, calDay, dow);
+
+      inpWrap.appendChild(inpIn);
+      inpWrap.appendChild(inpOut);
+      td.appendChild(inpWrap);
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  });
+
+  tbl.appendChild(tbody);
+  wrap.innerHTML = '';
+  wrap.appendChild(tbl);
+  if (sumEl) {
+    sumEl.textContent = _pg.year + '-' + String(_pg.month).padStart(2, '0') + ' · ' + _pg.employees.length + ' staff × ' + _pg.daysInMonth + ' days';
+  }
+}
+
+function applyPunchGridFilterView() {
+  var tbl = document.getElementById('pg-matrix-table');
+  if (!tbl) return;
+  var q = ((document.getElementById('pg-emp-filter') || {}).value || '').trim().toLowerCase();
+  var isolate = !!((document.getElementById('pg-isolate-emp') || {}).checked);
+  var empMap = {};
+  _pg.employees.forEach(function(e) { empMap[e.emp_code] = e; });
+
+  tbl.querySelectorAll('tbody tr').forEach(function(tr) {
+    var code = tr.dataset.emp;
+    var emp = empMap[code] || {};
+    var matchSearch = !q ||
+      (emp.disp_name && emp.disp_name.toLowerCase().indexOf(q) >= 0) ||
+      (code && code.toLowerCase().indexOf(q) >= 0);
+    var matchIsolate = !isolate || !_pg.focusedEmp || _pg.focusedEmp === code;
+    tr.style.display = (matchSearch && matchIsolate) ? '' : 'none';
+  });
+}
+
+function focusPunchGridTarget() {
+  var eSel = document.getElementById('pg-focus-emp');
+  var dSel = document.getElementById('pg-focus-day');
+  _pg.focusedEmp = eSel ? (eSel.value || '') : _pg.focusedEmp;
+  _pg.focusedDay = (dSel && dSel.value) ? parseInt(dSel.value, 10) : null;
+
+  var clrBtn = document.getElementById('btn-pg-clear-focus');
+  if (clrBtn) clrBtn.classList.toggle('hidden', !_pg.focusedEmp && !_pg.focusedDay);
+
+  var tbl = document.getElementById('pg-matrix-table');
+  if (!tbl) return;
+
+  tbl.querySelectorAll('.pg-focus-row').forEach(function(el) { el.classList.remove('pg-focus-row'); });
+  tbl.querySelectorAll('.pg-focus-col').forEach(function(el) { el.classList.remove('pg-focus-col'); });
+  tbl.querySelectorAll('.pg-focus-cell').forEach(function(el) { el.classList.remove('pg-focus-cell'); });
+
+  if (_pg.focusedEmp) {
+    var targetRow = tbl.querySelector('tbody tr[data-emp="' + CSS.escape(_pg.focusedEmp) + '"]');
+    if (targetRow) targetRow.classList.add('pg-focus-row');
+  }
+  if (_pg.focusedDay) {
+    tbl.querySelectorAll('[data-day="' + _pg.focusedDay + '"]').forEach(function(el) {
+      el.classList.add('pg-focus-col');
+    });
+  }
+
+  applyPunchGridFilterView();
+
+  // Scroll target cell / row / col smoothly into view and focus input
+  var scrollTarget = null;
+  if (_pg.focusedEmp && _pg.focusedDay) {
+    scrollTarget = tbl.querySelector('td.pg-cell[data-emp="' + CSS.escape(_pg.focusedEmp) + '"][data-day="' + _pg.focusedDay + '"]');
+    if (scrollTarget) {
+      scrollTarget.classList.add('pg-focus-cell');
+      var inBox = scrollTarget.querySelector('input.pg-in');
+      if (inBox) setTimeout(function() { inBox.focus(); inBox.select(); }, 50);
+    }
+  } else if (_pg.focusedEmp) {
+    scrollTarget = tbl.querySelector('tbody tr[data-emp="' + CSS.escape(_pg.focusedEmp) + '"] td.pg-td-emp');
+  } else if (_pg.focusedDay) {
+    scrollTarget = tbl.querySelector('thead th.pg-th-day[data-day="' + _pg.focusedDay + '"]');
+  }
+
+  if (scrollTarget && scrollTarget.scrollIntoView) {
+    scrollTarget.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+  }
+}
+
+function clearPunchGridFocus() {
+  _pg.focusedEmp = '';
+  _pg.focusedDay = null;
+  var eSel = document.getElementById('pg-focus-emp'); if (eSel) eSel.value = '';
+  var dSel = document.getElementById('pg-focus-day'); if (dSel) dSel.value = '';
+  var iso  = document.getElementById('pg-isolate-emp'); if (iso) iso.checked = false;
+  var clrBtn = document.getElementById('btn-pg-clear-focus'); if (clrBtn) clrBtn.classList.add('hidden');
+  var tbl = document.getElementById('pg-matrix-table');
+  if (tbl) {
+    tbl.querySelectorAll('.pg-focus-row').forEach(function(el) { el.classList.remove('pg-focus-row'); });
+    tbl.querySelectorAll('.pg-focus-col').forEach(function(el) { el.classList.remove('pg-focus-col'); });
+    tbl.querySelectorAll('.pg-focus-cell').forEach(function(el) { el.classList.remove('pg-focus-cell'); });
+  }
+  applyPunchGridFilterView();
+}
+
+function savePunchGridChanges() {
+  // Ensure currently focused input commits first
+  if (document.activeElement && document.activeElement.classList.contains('pg-inp')) {
+    document.activeElement.blur();
+  }
+  var changes = Object.keys(_pg.dirty).map(function(k) { return _pg.dirty[k]; });
+  if (!changes.length) {
+    toast('No changes to save.', 'info');
+    return;
+  }
+  var btn = document.getElementById('btn-pg-save');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+
+  apiCall('save_punch_grid_batch', JSON.stringify(changes)).then(function(res) {
+    toast('✓ Saved ' + (res.saved || changes.length) + ' punch record(s) & recomputed flags!', 'ok');
+    _pg.dirty = {};
+    _pg.discardWarned = false;
+    loadPunchGridData();
+    refreshDbStatus();
+  }).catch(function(err) {
+    if (btn) { btn.disabled = false; _pgUpdateDirtyBadge(); }
+    toast(err.message || 'Save failed', 'error');
+  });
+}

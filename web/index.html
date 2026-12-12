@@ -44,14 +44,24 @@
       <button onclick="adjustZoom(0.1)"  class="nav-icon-btn" title="Zoom In (Ctrl+=)">+</button>
     </div>
     <div class="flex items-center gap-1 shrink-0">
-      <button id="btn-history"   class="nav-btn">History</button>
-      <button id="btn-employees" class="nav-btn">Employees</button>
-      <button id="btn-settings"  class="nav-btn">⚙ Settings</button>
+      <button id="btn-punch-grid" class="nav-btn" title="Visual Monthly Punch Editor">✎ Punch Editor</button>
+      <button id="btn-history"    class="nav-btn">History</button>
+      <button id="btn-employees"  class="nav-btn">Employees</button>
+      <button id="btn-settings"   class="nav-btn">⚙ Settings</button>
     </div>
   </nav>
 
   <!-- IMPORT BAR -->
   <div id="import-bar" class="import-bar flex-none px-4 py-2.5 flex items-center gap-3 relative">
+    <button id="btn-device-module"
+            onclick="openDeviceModuleModal()"
+            class="text-[12px] font-semibold px-3 py-2 rounded-md text-white shadow-sm shrink-0 flex items-center gap-1.5 cursor-pointer transition-all"
+            style="background:#2563eb;border:1px solid #1d4ed8;"
+            onmouseover="this.style.background='#1d4ed8'"
+            onmouseout="this.style.background='#2563eb'"
+            title="Fetch punches directly from biometric machine over Wi-Fi / LAN (EasyWay)">
+      🔌 Device Sync
+    </button>
     <div id="drop-zone"
          class="drop-zone flex-1 flex items-center gap-3 px-3 py-2 cursor-pointer"
          ondragover="handleDragOver(event)"
@@ -331,6 +341,267 @@
         <button class="btn-ghost text-[11px]" onclick="closeModal()">Cancel</button>
         <button class="btn-primary text-[11px]" id="btn-dyn-slip-run" onclick="runDynamicEmployeeSlip()">Generate & Open in Ultra Dev</button>
       </div>
+    </div>
+  </div>
+
+  <!-- ALL STAFF DAILY BREAKDOWN MODAL -->
+  <div id="modal-all-staff-breakdown" class="modal hidden" style="width:450px">
+    <div class="modal-header">👥 All Staff Daily Breakdown<button class="modal-close" onclick="closeModal()">✕</button></div>
+    <div class="px-5 py-4 space-y-4 text-[12px]">
+      <p class="text-[var(--text-dim)] text-[11px]">View day-by-day attendance breakdown across all active staff for your chosen date range.</p>
+
+      <div class="flex items-center gap-2">
+        <span class="text-[10px] font-semibold text-[var(--text-dim)] uppercase">Quick Select:</span>
+        <button type="button" class="btn-ghost text-[11px] h-7 px-2.5" onclick="setRangeModalPreset('asb', 0)">📅 Current Month</button>
+        <button type="button" class="btn-ghost text-[11px] h-7 px-2.5" onclick="setRangeModalPreset('asb', -1)">⏮ Previous Month</button>
+      </div>
+
+      <div class="flex gap-4">
+        <div class="flex flex-col gap-1 flex-1">
+          <label class="text-[10px] text-[var(--text-dim)] font-semibold">From Date</label>
+          <input type="date" id="asb-from" class="input-sm w-full" />
+        </div>
+        <div class="flex flex-col gap-1 flex-1">
+          <label class="text-[10px] text-[var(--text-dim)] font-semibold">To Date</label>
+          <input type="date" id="asb-to" class="input-sm w-full" />
+        </div>
+      </div>
+
+      <div class="p-2 rounded bg-[var(--bg-muted)] border border-[var(--border)] text-[10px] text-[var(--text-dim)]">
+        Defaults to <strong>A4 Portrait</strong> with background watermark <strong>off</strong> when exported.
+      </div>
+
+      <div class="flex gap-3 justify-end pt-1">
+        <button class="btn-ghost text-[11px]" onclick="closeModal()">Cancel</button>
+        <button class="btn-primary text-[11px]" onclick="runAllStaffBreakdown()">Run Report</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- EMPLOYEE WISE REPORT MODAL -->
+  <div id="modal-employee-wise" class="modal hidden" style="width:480px">
+    <div class="modal-header">👤 Employee Wise Report<button class="modal-close" onclick="closeModal()">✕</button></div>
+    <div class="px-5 py-4 space-y-4 text-[12px]">
+      <p class="text-[var(--text-dim)] text-[11px]">Generate daily attendance breakdown for one staff member over any date range and inspect in the table.</p>
+
+      <div class="flex flex-col gap-1">
+        <label class="text-[10px] text-[var(--text-dim)] font-semibold">Select Employee</label>
+        <div class="flex gap-2">
+          <input type="text" id="ewr-filter" class="input-sm text-[11px]" style="width:130px" placeholder="Filter names…" oninput="filterEmployeeWiseList(this.value)" autocomplete="off" />
+          <select id="ewr-emp" class="input-sm flex-1">
+            <option value="">Loading staff…</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <span class="text-[10px] font-semibold text-[var(--text-dim)] uppercase">Quick Select:</span>
+        <button type="button" class="btn-ghost text-[11px] h-7 px-2.5" onclick="setRangeModalPreset('ewr', 0)">📅 Current Month</button>
+        <button type="button" class="btn-ghost text-[11px] h-7 px-2.5" onclick="setRangeModalPreset('ewr', -1)">⏮ Previous Month</button>
+      </div>
+
+      <div class="flex gap-4">
+        <div class="flex flex-col gap-1 flex-1">
+          <label class="text-[10px] text-[var(--text-dim)] font-semibold">From Date</label>
+          <input type="date" id="ewr-from" class="input-sm w-full" />
+        </div>
+        <div class="flex flex-col gap-1 flex-1">
+          <label class="text-[10px] text-[var(--text-dim)] font-semibold">To Date</label>
+          <input type="date" id="ewr-to" class="input-sm w-full" />
+        </div>
+      </div>
+
+      <div class="p-2 rounded bg-[var(--bg-muted)] border border-[var(--border)] text-[10px] text-[var(--text-dim)]">
+        Results load in the main table for manual review/export. Defaults to <strong>A4 Portrait</strong>.
+      </div>
+
+      <div class="flex gap-3 justify-end pt-1">
+        <button class="btn-ghost text-[11px]" onclick="closeModal()">Cancel</button>
+        <button class="btn-primary text-[11px]" id="btn-ewr-run" onclick="runEmployeeWiseReportModal()">Run Report</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- DEVICE MODULE MODAL (EasyWay Integration) -->
+  <div id="modal-device-module" class="modal hidden" style="width:940px;max-width:96vw;max-height:90vh;display:flex;flex-direction:column">
+    <div class="modal-header flex items-center justify-between">
+      <div class="flex items-center gap-2">
+        <span style="display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;background:#2563eb;color:#fff;font-size:12px">🔌</span>
+        <span>Biometric Device Sync</span>
+        <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-500 border border-blue-500/30">EasyWay Direct TCP</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <span id="devm-wifi-pill" class="text-[10px] font-mono px-2 py-0.5 rounded bg-[var(--bg-muted)] border border-[var(--border)] text-[var(--text-dim)]">Wi-Fi: checking…</span>
+        <button class="modal-close" onclick="closeModal()">✕</button>
+      </div>
+    </div>
+
+    <div class="px-5 py-3 overflow-y-auto space-y-3 text-[12px] flex-1 min-h-0">
+      <!-- Status Banner -->
+      <div id="devm-banner" class="hidden px-3 py-2 rounded border text-[11px] font-medium flex items-center justify-between gap-2">
+        <span id="devm-banner-text"></span>
+      </div>
+
+      <!-- Connection Box -->
+      <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--bg-muted)] space-y-2.5">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="text-[11px] font-bold text-[var(--text-head)]">1. Device Connection (Auto-Probes .001 – .005)</div>
+          <div class="flex items-center gap-2">
+            <button type="button" id="btn-devm-scan" class="btn-ghost text-[11px] h-7 px-2.5" onclick="deviceScanWifi()">🔍 Scan Wi-Fi</button>
+            <button type="button" id="btn-devm-test" class="btn-ghost text-[11px] h-7 px-2.5" style="border-color:#2563eb;color:#2563eb" onclick="deviceTestConnection()">🔗 Test Connection (.1–.5)</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-4 gap-2.5">
+          <div class="col-span-1" style="grid-column:span 2 / span 2">
+            <label class="block text-[10px] font-semibold text-[var(--text-dim)] mb-1">Device IP Address / Host</label>
+            <input id="devm-host" type="text" class="input-sm w-full font-mono" placeholder="e.g. 192.168.000.002" />
+          </div>
+          <div>
+            <label class="block text-[10px] font-semibold text-[var(--text-dim)] mb-1">Port</label>
+            <input id="devm-port" type="number" class="input-sm w-full font-mono" value="5005" />
+          </div>
+          <div class="grid grid-cols-2 gap-1.5">
+            <div>
+              <label class="block text-[10px] font-semibold text-[var(--text-dim)] mb-1">Mach ID</label>
+              <input id="devm-machine" type="number" class="input-sm w-full font-mono" value="1" />
+            </div>
+            <div>
+              <label class="block text-[10px] font-semibold text-[var(--text-dim)] mb-1">Pass</label>
+              <input id="devm-password" type="number" class="input-sm w-full font-mono" value="0" />
+            </div>
+          </div>
+        </div>
+        <div id="devm-discovered" class="flex flex-wrap gap-1.5"></div>
+        <div class="text-[10px] text-[var(--text-dim)]">
+          Clicking <strong>Test Connection</strong> simultaneously probes the entered IP plus dynamic sibling octets <code>.001 – .005</code> at once and locks onto the first live machine.
+        </div>
+      </div>
+
+      <!-- Date Filter & Actions -->
+      <div class="p-3 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] space-y-2.5">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="text-[11px] font-bold text-[var(--text-head)]">2. Select Dates &amp; Import Punches</div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button type="button" class="btn-ghost text-[10px] h-6 px-2" onclick="deviceSetPresetDates('today')">📅 Today</button>
+            <button type="button" class="btn-ghost text-[10px] h-6 px-2" onclick="deviceSetPresetDates('this_month')">This Month</button>
+            <button type="button" class="btn-ghost text-[10px] h-6 px-2" onclick="deviceSetPresetDates('last_month')">Last Month</button>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-end gap-2.5">
+          <div class="flex flex-col gap-1">
+            <label class="text-[10px] font-semibold text-[var(--text-dim)]">From Date</label>
+            <input id="devm-start" type="date" class="input-sm w-36" onchange="deviceFilterCached()" />
+          </div>
+          <div class="flex flex-col gap-1">
+            <label class="text-[10px] font-semibold text-[var(--text-dim)]">To Date</label>
+            <input id="devm-end" type="date" class="input-sm w-36" onchange="deviceFilterCached()" />
+          </div>
+          <div class="flex flex-col gap-1 flex-1 min-w-[140px]">
+            <label class="text-[10px] font-semibold text-[var(--text-dim)]">Filter Staff Preview</label>
+            <input id="devm-search" type="text" class="input-sm w-full" placeholder="Search ID or name…" oninput="deviceFilterCached()" />
+          </div>
+          <button type="button" id="btn-devm-fetch" class="btn-primary text-[11px] h-8 px-3" style="background:#2563eb" onclick="deviceFetchPunches()">⬇ Fetch Punches</button>
+          <button type="button" id="btn-devm-import" class="btn-primary text-[11px] h-8 px-3" onclick="deviceImportSelectedDates()">📥 Import Selected Dates</button>
+          <button type="button" id="btn-devm-import-today" class="btn-primary text-[11px] h-8 px-3" style="background:#059669" onclick="deviceImportTodayOnly()" title="Fetch directly from device and import ONLY today's punches">⚡ Import Today Only</button>
+        </div>
+        <div class="flex items-center justify-between flex-wrap gap-2 pt-1">
+          <label class="flex items-center gap-2 cursor-pointer text-[11px] text-[var(--text-mid)]">
+            <input type="checkbox" id="devm-mark-absent" class="w-3.5 h-3.5" />
+            <span>Also mark active staff with zero punches in selected dates as ABSENT</span>
+          </label>
+          <div class="flex items-center gap-3 text-[11px] font-mono text-[var(--text-dim)]">
+            <span>Staff: <strong id="devm-stat-emps" class="text-[var(--text-head)]">0</strong></span>
+            <span>Raw Punches: <strong id="devm-stat-raw" class="text-[var(--text-head)]">0</strong></span>
+            <span>Filtered Rows: <strong id="devm-stat-rows" class="text-[var(--text-head)]">0</strong></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Preview Table -->
+      <div class="border border-[var(--border)] rounded-lg overflow-auto" style="max-height:280px">
+        <table class="results-tbl w-full text-[11px]">
+          <thead class="sticky top-0 z-10 bg-[var(--bg-muted)]">
+            <tr>
+              <th class="tbl-head">ID</th>
+              <th class="tbl-head">Name</th>
+              <th class="tbl-head">Date</th>
+              <th class="tbl-head">In Time</th>
+              <th class="tbl-head">Out Time</th>
+              <th class="tbl-head text-center">Punches</th>
+            </tr>
+          </thead>
+          <tbody id="devm-tbody">
+            <tr><td colspan="6" class="py-8 text-center text-[var(--text-dim)]">Click <strong>Fetch Punches</strong> or <strong>⚡ Import Today Only</strong> to pull logs from the biometric clock.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="modal-footer justify-between">
+      <span class="text-[10px] text-[var(--text-dim)]">Existing manual punch edits are preserved. Punches sync cleanly into DB &amp; Salary Engine.</span>
+      <button class="btn-ghost text-[12px]" onclick="closeModal()">Close</button>
+    </div>
+  </div>
+
+  <!-- VISUAL PUNCH GRID EDITOR MODAL -->
+  <div id="modal-punch-grid" class="modal hidden" style="width:96vw;max-width:1640px;height:90vh;max-height:92vh;display:flex;flex-direction:column">
+    <div class="modal-header flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2">
+        <span>✎ Visual Monthly Punch Editor</span>
+        <span id="pg-dirty-badge" class="hidden text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/20 text-amber-500 border border-amber-500/40">0 unsaved</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button type="button" class="btn-ghost text-[11px] h-7 px-2.5" onclick="loadPunchGridData()">↻ Reload</button>
+        <button type="button" id="btn-pg-save" class="btn-primary text-[11px] h-7 px-3" onclick="savePunchGridChanges()" disabled>💾 Save Changes</button>
+        <button class="modal-close" onclick="closePunchGridEditor()">✕</button>
+      </div>
+    </div>
+
+    <!-- Toolbar & Focus Controls -->
+    <div class="px-4 py-2 border-b border-[var(--border)] bg-[var(--bg-muted)] flex flex-wrap items-center justify-between gap-2 text-[11px] shrink-0">
+      <div class="flex items-center gap-1.5">
+        <span class="font-semibold text-[var(--text-dim)]">Month:</span>
+        <button type="button" class="btn-ghost text-[11px] h-7 px-2" onclick="stepPunchGridMonth(-1)" title="Previous Month">◀</button>
+        <input type="month" id="pg-month" class="input-sm h-7 font-mono" onchange="loadPunchGridData()" />
+        <button type="button" class="btn-ghost text-[11px] h-7 px-2" onclick="stepPunchGridMonth(1)" title="Next Month">▶</button>
+      </div>
+
+      <!-- Focus Accessibility Controls -->
+      <div class="flex flex-wrap items-center gap-1.5 bg-[var(--bg-surface)] px-2.5 py-1 rounded border border-[var(--border)]">
+        <span class="font-bold text-[var(--accent)]">🎯 Focus:</span>
+        <input type="text" id="pg-emp-filter" class="input-sm h-6 text-[10px] w-28" placeholder="Search staff…" oninput="filterPunchGridEmployees(this.value)" />
+        <select id="pg-focus-emp" class="select-sm h-6 text-[11px] max-w-[190px]">
+          <option value="">All Employees</option>
+        </select>
+        <select id="pg-focus-day" class="select-sm h-6 text-[11px] w-28">
+          <option value="">Any Date</option>
+        </select>
+        <button type="button" class="btn-primary text-[10px] h-6 px-2.5" onclick="focusPunchGridTarget()">Focus</button>
+        <button type="button" id="btn-pg-clear-focus" class="btn-ghost text-[10px] h-6 px-2 hidden" onclick="clearPunchGridFocus()">Clear</button>
+        <label class="flex items-center gap-1 text-[10px] text-[var(--text-dim)] cursor-pointer ml-1" title="Show only the focused employee row">
+          <input type="checkbox" id="pg-isolate-emp" class="w-3 h-3" onchange="applyPunchGridFilterView()" />
+          <span>Only row</span>
+        </label>
+      </div>
+
+      <!-- Legend -->
+      <div class="flex items-center gap-2 text-[10px] text-[var(--text-dim)]">
+        <span class="px-1.5 py-0.5 rounded pg-leg-present">Present</span>
+        <span class="px-1.5 py-0.5 rounded pg-leg-half">Single Punch</span>
+        <span class="px-1.5 py-0.5 rounded pg-leg-absent">Absent</span>
+        <span class="px-1.5 py-0.5 rounded pg-leg-off">Off/Holiday</span>
+        <span class="px-1.5 py-0.5 rounded pg-leg-dirty">Edited</span>
+      </div>
+    </div>
+
+    <!-- Matrix Table Container -->
+    <div id="pg-grid-wrap" class="flex-1 overflow-auto min-h-0 relative bg-[var(--bg-surface)]">
+      <div class="p-8 text-center text-[12px] text-[var(--text-dim)]">Select a month to load punches…</div>
+    </div>
+
+    <div class="modal-footer justify-between py-1.5 px-4 text-[10px] text-[var(--text-dim)]">
+      <span>Tip: Click any cell and type 24h time (e.g. <code>0915</code> → <code>09:15</code>). Top box = <strong>IN</strong>, Bottom box = <strong>OUT</strong>. Click any employee name or date header to focus!</span>
+      <span id="pg-status-summary" class="font-mono"></span>
     </div>
   </div>
 
@@ -687,8 +958,11 @@
         </table>
       </div>
     </div>
-    <div class="modal-footer">
-      <span class="text-[10px] text-[var(--text-dim)]">Changes persist across imports.</span>
+    <div class="modal-footer justify-between">
+      <div class="flex items-center gap-3">
+        <button type="button" class="btn-ghost text-[11px]" onclick="closeModal();openPunchGridEditor()">✎ Visual Monthly Punch Editor</button>
+        <span class="text-[10px] text-[var(--text-dim)]">Changes persist across imports.</span>
+      </div>
       <button class="btn-ghost text-[12px]" onclick="closeModal()">Close</button>
     </div>
   </div>

@@ -31,6 +31,7 @@ from core.exporter import (
     write_dev_files, read_dev_file, write_dev_file_content,
 )
 from core.salary_engine import compute_salary_report, compute_salary_for_employee
+from device_module.service import DeviceService
 from core.query_builder import (
     FilterRow, QuerySpec, build_sql, build_detail_sql,
     detect_group_conflict,
@@ -54,6 +55,7 @@ class Api:
         self._import_lock = threading.Lock()
         self._last_result_cols: List[str] = []
         self._last_result_rows: List[dict] = []
+        self._device_service = DeviceService()
 
     def set_window(self, window: webview.Window):
         self._window = window
@@ -605,6 +607,133 @@ class Api:
             self._last_result_cols = res["columns"]
             self._last_result_rows = res["rows"]
             return _ok(res)
+        except Exception as e:
+            return _err(e)
+
+    def generate_employee_wise_report_range(self, emp_query: str, start_date: str, end_date: str) -> dict:
+        try:
+            from core.dynamic_report import generate_employee_wise_report_range
+            res = generate_employee_wise_report_range(str(emp_query).strip(), str(start_date).strip(), str(end_date).strip())
+            self._last_result_cols = res["columns"]
+            self._last_result_rows = res["rows"]
+            return _ok(res)
+        except Exception as e:
+            return _err(e)
+
+    # ----------------------------------------------------------------
+    # Visual Punch Grid Editor
+    # ----------------------------------------------------------------
+
+    def get_punch_grid_data(self, year: int, month: int) -> dict:
+        try:
+            return _ok(db.get_punch_grid_data(int(year), int(month)))
+        except Exception as e:
+            return _err(e)
+
+    def save_punch_grid_batch(self, changes_json: Any) -> dict:
+        try:
+            changes = json.loads(changes_json) if isinstance(changes_json, str) else list(changes_json or [])
+            res = db.save_punch_grid_batch(changes)
+            return _ok(res)
+        except Exception as e:
+            return _err(e)
+
+    # ----------------------------------------------------------------
+    # Biometric Device Module (EasyWay TCP)
+    # ----------------------------------------------------------------
+
+    def device_get_initial_state(self) -> dict:
+        try:
+            return _ok(self._device_service.get_initial_state())
+        except Exception as e:
+            return _err(e)
+
+    def device_scan_wifi(self, port: int = 5005) -> dict:
+        try:
+            return _ok(self._device_service.scan_wifi(port=int(port)))
+        except Exception as e:
+            return _err(e)
+
+    def device_test_connection(
+        self, host: str, port: int = 5005, machine_no: int = 1, password: int = 0
+    ) -> dict:
+        try:
+            return _ok(self._device_service.test_connection(host, int(port), int(machine_no), int(password)))
+        except Exception as e:
+            return _err(e)
+
+    def device_fetch_punches(
+        self,
+        host: str,
+        port: int = 5005,
+        machine_no: int = 1,
+        password: int = 0,
+        start_date: str = "",
+        end_date: str = "",
+        search: str = "",
+    ) -> dict:
+        try:
+            return _ok(
+                self._device_service.fetch_punches(
+                    host=host,
+                    port=int(port),
+                    machine_no=int(machine_no),
+                    password=int(password),
+                    start_date=start_date,
+                    end_date=end_date,
+                    search=search,
+                )
+            )
+        except Exception as e:
+            return _err(e)
+
+    def device_filter_cached(self, start_date: str = "", end_date: str = "", search: str = "") -> dict:
+        try:
+            return _ok(
+                self._device_service.filter_cached(
+                    start_date=start_date, end_date=end_date, search=search
+                )
+            )
+        except Exception as e:
+            return _err(e)
+
+    def device_import_punches(
+        self,
+        start_date: str,
+        end_date: str,
+        mark_absent: bool = False,
+        overwrite_manual: bool = False,
+    ) -> dict:
+        try:
+            return _ok(
+                self._device_service.import_punches_to_db(
+                    start_date=start_date,
+                    end_date=end_date,
+                    mark_absent=bool(mark_absent),
+                    overwrite_manual=bool(overwrite_manual),
+                )
+            )
+        except Exception as e:
+            return _err(e)
+
+    def device_import_today(
+        self,
+        host: str,
+        port: int = 5005,
+        machine_no: int = 1,
+        password: int = 0,
+        mark_absent: bool = False,
+    ) -> dict:
+        try:
+            return _ok(
+                self._device_service.import_today(
+                    host=host,
+                    port=int(port),
+                    machine_no=int(machine_no),
+                    password=int(password),
+                    mark_absent=bool(mark_absent),
+                )
+            )
         except Exception as e:
             return _err(e)
 

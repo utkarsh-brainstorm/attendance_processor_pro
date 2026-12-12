@@ -132,10 +132,17 @@ function openUltraDevMode() {
   if (titleEl) titleEl.value = existingTitle;
 
   var isSalary = /salary/i.test(existingTitle);
+  var isAllStaffBreakdown = /all staff daily breakdown/i.test(existingTitle);
+  var isEmpWise = /report from /i.test(existingTitle) || /employee wise/i.test(existingTitle);
+
   if (isSalary && (!_dev.pageSize || _dev.pageSize === 'A4')) {
     _dev.pageSize = 'A3';
     _dev.orient   = 'landscape';
     _dev.scale    = 1.0;
+  } else if (isAllStaffBreakdown || isEmpWise) {
+    _dev.pageSize = (sizeEl  && sizeEl.value)  || _dev.pageSize || 'A4';
+    _dev.orient   = (orntEl  && orntEl.value)  || _dev.orient   || 'portrait';
+    _dev.scale    = scaleEl ? (parseFloat(scaleEl.value) || 1.0) : (_dev.scale || 1.0);
   } else {
     _dev.pageSize = (sizeEl  && sizeEl.value)  || _dev.pageSize || 'A4';
     _dev.orient   = (orntEl  && orntEl.value)  || _dev.orient   || 'portrait';
@@ -143,12 +150,12 @@ function openUltraDevMode() {
   }
   if (sizeEl) sizeEl.value = _dev.pageSize;
   if (orntEl) orntEl.value = _dev.orient;
-  if (scaleEl) scaleEl.value = String(_dev.scale);
+  if (scaleEl) scaleEl.value = (_dev.scale === 1 ? '1.0' : String(_dev.scale));
   _dev.orgName = (orgEl   && orgEl.value)   || (typeof State !== 'undefined' && State.settings && State.settings.org_name) || '';
   _dev.css     = (devCssEl && devCssEl.value) || (cssEl && cssEl.value) || (typeof _pdfCustomCss !== 'undefined' ? _pdfCustomCss : '');
   _dev.boldData= boldEl ? boldEl.checked : false;
   _dev.showGridLines = gridEl ? gridEl.checked : false;
-  _dev.inclWatermark = wmEl ? wmEl.checked : true;
+  _dev.inclWatermark = wmEl ? wmEl.checked : (!isAllStaffBreakdown);
   _dev.inclHolidays  = holEl ? holEl.checked : true;
   _dev.logo    = (sqEl  && sqEl.src  && sqEl.src.indexOf('base64,')  !== -1) ? sqEl.src.replace(/^data:[^;]+;base64,/, '')  :
                  ((typeof State !== 'undefined' && State.orgLogoSq) ? State.orgLogoSq :
@@ -974,13 +981,10 @@ window._devCopyAiRequirement = function() {
     '  <!-- Outer Decorative Frame -->',
     '  <div class="document-frame" aria-hidden="true"></div>',
     '',
-    '  <!-- Dense Repeating Watermark (Repeats across all pages in print) -->',
+    '  <!-- Dense Repeating Text Watermark (Repeats across all pages in print) -->',
     '  <div class="watermark-area" id="watermarkArea" aria-hidden="true">',
     '    <div class="watermark-text" id="watermarkText">',
     '      <div class="watermark-row"><span class="watermark-item">' + (_dev.orgName || 'QUERII').toUpperCase() + ' • </span>...</div>',
-    '    </div>',
-    '    <div class="logo-watermark-zone">',
-    '      <img src="..." class="logo-watermark" alt="">',
     '    </div>',
     '  </div>',
     '',

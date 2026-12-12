@@ -847,3 +847,193 @@ def generate_employee_wise_report(emp_query: str, year: int, month: int) -> Dict
         }
     finally:
         conn.close()
+
+
+def generate_employee_wise_report_range(emp_query: str, start_date: str, end_date: str) -> Dict:
+    """
+    Generate employee-wise daily attendance breakdown for an arbitrary date range
+    [start_date, end_date] with exact title:
+    '{Employee Name} {MonthLabel} Report from {start_date} to {end_date}'.
+    """
+    s_date = date.fromisoformat(str(start_date).strip())
+    e_date = date.fromisoformat(str(end_date).strip())
+    if s_date > e_date:
+        s_date, e_date = e_date, s_date
+    start_str = s_date.isoformat()
+    end_str = e_date.isoformat()
+
+    conn = db._connect()
+    try:
+        matches = search_employees(emp_query)
+        if not matches:
+            row = conn.execute(
+                """
+                SELECT emp_code, emp_name, emp_name_override, monthly_salary
+                FROM employee_salary
+                WHERE emp_code = ?
+                """,
+                (str(emp_query).strip(),),
+            ).fetchone()
+            if not row:
+                raise ValueError(f"No employee found matching '{emp_query}'")
+            emp_code = str(row["emp_code"])
+        else:
+            emp_code = matches[0]["emp_code"]
+
+        emp_info = db.get_employee_salary_info(emp_code) or {}
+        if not emp_info:
+            r_raw = conn.execute(
+                "SELECT emp_name FROM attendance_raw WHERE emp_code=? LIMIT 1", (emp_code,)
+            ).fetchone()
+            raw_nm = r_raw["emp_name"] if r_raw else emp_code
+            emp_info = {
+                "emp_code": emp_code,
+                "emp_name": raw_nm,
+                "emp_name_override": None,
+                "monthly_salary": 0,
+                "custom_arrival": None,
+                "custom_departure": None,
+                "uses_transport": 0,
+                "is_disabled": 0,
+            }
+        emp_name = emp_info.get("emp_name_override") or emp_info.get("emp_name") or emp_code
+        uses_transport = bool(emp_info.get("uses_transport"))
+
+        # Load calendar days across all months covered by [s_date, e_date]
+        calendar_map: Dict[str, Dict] = {}
+        cur_ym = (s_date.year, s_date.month)
+        end_ym = (e_date.year, e_date.month)
+        y_iter, m_iter = cur_ym
+        while (y_iter, m_iter) <= end_ym:
+            for cr in db.get_calendar_days(y_iter, m_iter):
+                calendar_map[cr["date"]] = cr
+            m_iter += 1
+            if m_iter > 12:
+                m_iter = 1
+                y_iter += 1
+
+        att_rows = db.get_attendance_for_period(emp_code, start_str, end_str)
+        att_map = {r["work_date"]: r for r in att_rows}
+
+        global_in = db.get_setting("checkin_time", "09:00")
+        global_out = db.get_setting("checkout_time", "15:30")
+        apply_sandwich = db.get_setting("sandwich_rule", "yes").strip().lower() == "yes"
+
+        absent_dates = set()
+        d_cur = s_date
+        while d_cur <= e_date:
+            ds = d_cur.isoformat()
+            c_type = calendar_map.get(ds, {}).get("day_type")
+            if not c_type:
+                c_type = "WEEKLY_OFF" if d_cur.strftime("%a") == "Sun" else "WORKING_DAY"
+            if c_type not in ("HOLIDAY", "WEEKLY_OFF"):
+                st = att_map.get(ds, {}).get("status")
+                if st in ("ABSENT", None) or ds not in att_map:
+                    absent_dates.add(ds)
+            d_cur += timedelta(days=1)
+
+        if apply_sandwich:
+            expanded_absent = expand_sandwich(absent_dates, calendar_map, s_date, e_date)
+            sandwich_absorbed = expanded_absent - absent_dates
+        else:
+            sandwich_absorbed = set()
+
+        columns = [
+            "Name", "Date", "Status", "Req In", "In", "Req Out", "Out",
+            "Required Min", "Worked Min", "Deducted Mins"
+        ]
+        rows = []
+        tot_table_req = 0
+        tot_table_wrk = 0
+        tot_table_ded = 0
+        tot_absents = len(absent_dates) + len(sandwich_absorbed)
+
+        d_cur = s_date
+        while d_cur <= e_date:
+            date_str = d_cur.isoformat()
+            day_name = d_cur.strftime("%a")
+            cal_day = calendar_map.get(date_str)
+            cal_type = cal_day.get("day_type") if cal_day else ("WEEKLY_OFF" if day_name == "Sun" else "WORKING_DAY")
+
+            att = att_map.get(date_str)
+            req_in, req_out = get_required_times(emp_code, date_str, emp_info, calendar_map, global_in, global_out)
+            shift_mins = _shift_minutes(req_in, req_out)
+            tot_table_req += shift_mins
+
+            p_in = att.get("punch_in") if att else None
+            p_out = att.get("punch_out") if att else None
+            status = att.get("status") if att else ("WEEKLY_OFF" if cal_type == "WEEKLY_OFF" else ("HOLIDAY" if cal_type == "HOLIDAY" else "ABSENT"))
+
+            day_worked = 0
+            day_deducted = 0
+
+            if cal_type in ("HOLIDAY", "WEEKLY_OFF"):
+                status = cal_type
+                day_worked = 0
+                day_deducted = shift_mins if date_str in sandwich_absorbed else 0
+            elif status == "PRESENT":
+                if uses_transport:
+                    day_worked = shift_mins
+                    day_deducted = 0
+                elif p_in and p_out:
+                    eff_in = max(_hhmm_to_minutes(p_in), _hhmm_to_minutes(req_in))
+                    eff_out = min(_hhmm_to_minutes(p_out), _hhmm_to_minutes(req_out))
+                    day_worked = max(0, eff_out - eff_in)
+                    day_deducted = max(0, shift_mins - day_worked)
+                else:
+                    day_worked = shift_mins // 2
+                    day_deducted = shift_mins - day_worked
+            elif status == "HALF_DAY":
+                day_worked = shift_mins // 2
+                day_deducted = shift_mins - day_worked
+            else:
+                status = "ABSENT"
+                day_worked = 0
+                day_deducted = shift_mins
+
+            tot_table_wrk += day_worked
+            tot_table_ded += day_deducted
+
+            rows.append({
+                "Name": emp_name,
+                "Date": date_str,
+                "Status": status,
+                "Req In": req_in or "",
+                "In": p_in or "--",
+                "Req Out": req_out or "",
+                "Out": p_out or "--",
+                "Required Min": shift_mins,
+                "Worked Min": day_worked,
+                "Deducted Mins": day_deducted,
+            })
+            d_cur += timedelta(days=1)
+
+        rows.append({
+            "Name": "TOTAL",
+            "Date": "",
+            "Status": f"Total Absents: {tot_absents}",
+            "Req In": "",
+            "In": "",
+            "Req Out": "",
+            "Out": "",
+            "Required Min": tot_table_req,
+            "Worked Min": tot_table_wrk,
+            "Deducted Mins": tot_table_ded,
+        })
+
+        s_month = s_date.strftime("%B")
+        e_month = e_date.strftime("%B")
+        month_part = s_month if s_month == e_month else f"{s_month}-{e_month}"
+        title = f"{emp_name} {month_part} Report from {start_str} to {end_str}"
+
+        return {
+            "columns": columns,
+            "rows": rows,
+            "emp_code": emp_code,
+            "emp_name": emp_name,
+            "title": title,
+            "start_date": start_str,
+            "end_date": end_str,
+        }
+    finally:
+        conn.close()

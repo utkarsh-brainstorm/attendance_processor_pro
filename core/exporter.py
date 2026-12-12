@@ -786,11 +786,6 @@ def _build_pdf_html(
         if logo_src
         else ""
     )
-    logo_img_watermark = (
-        f'<img src="{logo_src}" class="logo-watermark" alt="">'
-        if logo_src
-        else ""
-    )
 
     body_data_weight = "700" if bold_data else "400"
     grid_lines_class = " grid-lines" if show_grid_lines else ""
@@ -1073,8 +1068,6 @@ def _build_pdf_html(
       opacity: .055;
       z-index: 1;
       pointer-events: none;
-      -webkit-mask-image: radial-gradient(circle at center, transparent 0, transparent 48mm, black 53mm);
-      mask-image: radial-gradient(circle at center, transparent 0, transparent 48mm, black 53mm);
     }}
     .watermark-row {{
       display: flex;
@@ -1091,27 +1084,6 @@ def _build_pdf_html(
     }}
     .watermark-item {{
       flex-shrink: 0;
-    }}
-    .logo-watermark-zone {{
-      position: absolute;
-      width: 100mm;
-      height: 100mm;
-      left: 50%;
-      top: 50%;
-      transform: translate(-50%, -50%);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      background: radial-gradient(circle, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.8) 70%, transparent 100%);
-      border-radius: 50%;
-      z-index: 5;
-    }}
-    .logo-watermark {{
-      width: 95mm;
-      height: 95mm;
-      object-fit: contain;
-      opacity: .085;
-      filter: grayscale(100%);
     }}
 
     /* Keep content above watermark */
@@ -1564,22 +1536,6 @@ def _build_pdf_html(
       }}
       .watermark-text {{
         opacity: .055 !important;
-        -webkit-mask-image: radial-gradient(circle at center, transparent 0, transparent 48mm, black 53mm) !important;
-        mask-image: radial-gradient(circle at center, transparent 0, transparent 48mm, black 53mm) !important;
-      }}
-      .logo-watermark-zone {{
-        position: fixed !important;
-        width: 100mm !important;
-        height: 100mm !important;
-        left: 50% !important;
-        top: 50% !important;
-        transform: translate(-50%, -50%) !important;
-        z-index: 5 !important;
-      }}
-      .logo-watermark {{
-        width: 95mm !important;
-        height: 95mm !important;
-        opacity: .085 !important;
       }}
       .col-resize-handle, .page-indicator {{
         display: none !important;
@@ -1621,12 +1577,9 @@ def _build_pdf_html(
     <!-- Document border frame -->
     <div class="document-frame" aria-hidden="true"></div>
 
-    {f'''<!-- Background Watermark -->
+    {f'''<!-- Background Watermark (Text Only) -->
     <div class="watermark-area" id="watermarkArea" aria-hidden="true">
       <div class="watermark-text" id="watermarkText"></div>
-      <div class="logo-watermark-zone">
-        {logo_img_watermark}
-      </div>
     </div>''' if include_watermark else ""}
 
     <!-- Scalable Document Content Container -->

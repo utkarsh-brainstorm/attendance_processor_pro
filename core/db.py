@@ -910,3 +910,207 @@ def get_holidays_and_custom_timings(start_date: Optional[str] = None, end_date: 
     finally:
         conn.close()
 
+
+# ---------------------------------------------------------------------------
+# Visual Punch Grid Editor (Monthly Batch View & Edit)
+# ---------------------------------------------------------------------------
+
+def get_punch_grid_data(year: int, month: int) -> Dict:
+    """
+    Return all active employees, calendar day types, and punch_in/punch_out records
+    for a given year/month to render the Visual Monthly Punch Grid Editor.
+    """
+    import calendar as _cal
+    _, days_in_month = _cal.monthrange(int(year), int(month))
+    start_str = f"{int(year):04d}-{int(month):02d}-01"
+    end_str = f"{int(year):04d}-{int(month):02d}-{days_in_month:02d}"
+
+    conn = _connect()
+    try:
+        # Union of employees from attendance_raw and employee_salary (excluding disabled)
+        emp_rows = conn.execute(
+            """
+            SELECT
+                codes.emp_code,
+                COALESCE(NULLIF(TRIM(s.emp_name_override), ''), NULLIF(TRIM(s.emp_name), ''), raw_n.emp_name, codes.emp_code) AS disp_name,
+                COALESCE(raw_n.emp_name, s.emp_name, codes.emp_code) AS emp_name,
+                COALESCE(s.custom_arrival, '') AS custom_arrival,
+                COALESCE(s.custom_departure, '') AS custom_departure
+            FROM (
+                SELECT emp_code FROM attendance_raw
+                UNION
+                SELECT emp_code FROM employee_salary
+            ) codes
+            LEFT JOIN (
+                SELECT emp_code, emp_name,
+                       ROW_NUMBER() OVER (PARTITION BY emp_code ORDER BY work_date DESC) AS rn
+                FROM attendance_raw
+            ) raw_n ON codes.emp_code = raw_n.emp_code AND raw_n.rn = 1
+            LEFT JOIN employee_salary s ON codes.emp_code = s.emp_code
+            WHERE COALESCE(s.is_disabled, 0) = 0
+            ORDER BY LOWER(disp_name) ASC, CAST(codes.emp_code AS INTEGER) ASC
+            """
+        ).fetchall()
+
+        employees = [dict(r) for r in emp_rows]
+
+        cal_rows = conn.execute(
+            "SELECT date, day_type, COALESCE(day_in, '') AS day_in, COALESCE(day_out, '') AS day_out "
+            "FROM calendar_days WHERE date BETWEEN ? AND ?",
+            (start_str, end_str),
+        ).fetchall()
+        calendar_map = {r["date"]: dict(r) for r in cal_rows}
+
+        att_rows = conn.execute(
+            """
+            SELECT emp_code, work_date, status, punch_in, punch_out, source
+            FROM attendance_raw
+            WHERE work_date BETWEEN ? AND ?
+            """,
+            (start_str, end_str),
+        ).fetchall()
+
+        punches = {}
+        for r in att_rows:
+            key = f"{r['emp_code']}|{r['work_date']}"
+            punches[key] = {
+                "punch_in": r["punch_in"] or "",
+                "punch_out": r["punch_out"] or "",
+                "status": r["status"] or "",
+                "source": r["source"] or "",
+            }
+
+        return {
+            "year": int(year),
+            "month": int(month),
+            "days_in_month": days_in_month,
+            "start_date": start_str,
+            "end_date": end_str,
+            "employees": employees,
+            "calendar": calendar_map,
+            "punches": punches,
+        }
+    finally:
+        conn.close()
+
+
+def save_punch_grid_batch(changes: List[Dict]) -> Dict:
+    """
+    Save batch punch edits from the Visual Punch Grid Editor in a single atomic transaction
+    and recompute 4-tier schedule flags for every modified cell.
+    """
+    import glob
+    import re
+    import shutil
+    from core.recompute import recompute_row
+
+    if not changes:
+        return {"saved": 0}
+
+    db_path = get_db_path()
+    if os.path.exists(db_path):
+        backup_dir = os.path.join(os.path.dirname(db_path), "backups")
+        os.makedirs(backup_dir, exist_ok=True)
+        backup_name = f"attendance_backup_{datetime.now().strftime('%Y%m%d_%H%M%S')}.db"
+        try:
+            shutil.copy2(db_path, os.path.join(backup_dir, backup_name))
+            backups = sorted(glob.glob(os.path.join(backup_dir, "attendance_backup_*.db")))
+            while len(backups) > 12:
+                os.remove(backups.pop(0))
+        except Exception:
+            pass
+
+    def _norm_hhmm(val: Any) -> Optional[str]:
+        s = str(val or "").strip()
+        if not s:
+            return None
+        m = re.fullmatch(r"(\d{1,2}):(\d{2})", s)
+        if not m:
+            raise ValueError(f"Invalid time '{s}'. Use HH:MM (24-hour format).")
+        hh, mm = int(m.group(1)), int(m.group(2))
+        if not (0 <= hh < 24 and 0 <= mm < 60):
+            raise ValueError(f"Time out of range: '{s}'.")
+        return f"{hh:02d}:{mm:02d}"
+
+    global_in = get_setting("checkin_time", "09:00")
+    global_out = get_setting("checkout_time", "15:30")
+
+    conn = _connect()
+    saved = 0
+    try:
+        for ch in changes:
+            emp_code = str(ch.get("emp_code", "")).strip()
+            work_date = str(ch.get("work_date", "")).strip()
+            if not emp_code or not work_date:
+                continue
+
+            p_in = _norm_hhmm(ch.get("punch_in"))
+            p_out = _norm_hhmm(ch.get("punch_out"))
+
+            if p_in and p_out:
+                h1, m1 = map(int, p_in.split(":"))
+                h2, m2 = map(int, p_out.split(":"))
+                diff = (h2 * 60 + m2) - (h1 * 60 + m1)
+                if diff < 0:
+                    diff += 24 * 60
+                work_mins: Optional[int] = diff
+                work_hrs: Optional[float] = round(diff / 60.0, 2)
+            else:
+                work_mins = None
+                work_hrs = None
+
+            if p_in or p_out:
+                status = "PRESENT"
+            else:
+                cal = conn.execute(
+                    "SELECT day_type FROM calendar_days WHERE date=?", (work_date,)
+                ).fetchone()
+                if cal and cal["day_type"] in ("WEEKLY_OFF", "HOLIDAY"):
+                    status = cal["day_type"]
+                else:
+                    status = "ABSENT"
+
+            emp_name = str(ch.get("emp_name") or "").strip()
+            if not emp_name:
+                rname = conn.execute(
+                    "SELECT emp_name FROM attendance_raw WHERE emp_code=? LIMIT 1",
+                    (emp_code,),
+                ).fetchone()
+                if rname:
+                    emp_name = rname["emp_name"]
+                else:
+                    sname = conn.execute(
+                        "SELECT COALESCE(emp_name_override, emp_name, emp_code) AS n FROM employee_salary WHERE emp_code=?",
+                        (emp_code,),
+                    ).fetchone()
+                    emp_name = sname["n"] if sname else emp_code
+
+            conn.execute(
+                "DELETE FROM attendance_raw WHERE emp_code=? AND work_date=?",
+                (emp_code, work_date),
+            )
+            conn.execute(
+                """
+                INSERT INTO attendance_raw
+                (report_file, report_period_start, report_period_end, company_name,
+                 emp_code, emp_name, work_date, status, punch_in, punch_out,
+                 work_hours, work_minutes, is_late, left_early, source)
+                VALUES ('Manual Grid Entry', ?, ?, 'Manual', ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'manual')
+                """,
+                (
+                    work_date, work_date,
+                    emp_code, emp_name, work_date,
+                    status, p_in, p_out,
+                    work_hrs, work_mins,
+                ),
+            )
+            recompute_row(conn, emp_code, work_date, global_in, global_out)
+            saved += 1
+
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {"saved": saved}
+
+
